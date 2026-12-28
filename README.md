@@ -2,6 +2,16 @@
 
 A streaming AI chat service built with FastAPI, OpenAI Agents SDK, and PostgreSQL.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    Client -->|HTTP request| API[FastAPI]
+    API -->|SSE| Client
+    API <-->|prompt / streamed tokens| Agent[OpenAI Agents SDK]
+    API <-->|sessions and messages| DB[(PostgreSQL)]
+```
+
 ## Requirements
 
 - Docker & Docker Compose
@@ -11,7 +21,7 @@ A streaming AI chat service built with FastAPI, OpenAI Agents SDK, and PostgreSQ
 
 ```bash
 # 1. Clone the repo
-git clone <repo-url> && cd ai-chat-service
+git clone https://github.com/RoyalAnh/ai-chat-service.git && cd ai-chat-service
 
 # 2. Copy env file and add your OpenAI key
 cp .env.example .env
@@ -72,13 +82,13 @@ pytest tests/integration/
 ## Design Choices & Trade-offs
 
 ### Layered architecture
-The code is split into Router → Service → Repository layers. Routers handle HTTP concerns, services contain business logic (orchestrating the agent and DB), and repositories are the only layer touching SQLAlchemy directly. This keeps each layer independently testable and easy to swap out (e.g., replacing the agent SDK without touching DB code).
+The code is split into Router → Service → Repository layers. Routers handle HTTP, services coordinate the agent and database, and only repositories use SQLAlchemy directly. Each layer can be tested independently, and the agent SDK can be replaced without changing database code.
 
 ### Streaming with concurrent heartbeat
-The streaming endpoint uses an `asyncio.Queue` to fan-in two concurrent producers: the agent stream and a periodic heartbeat task. This avoids blocking the heartbeat on agent output and ensures clients with aggressive timeout settings stay connected on slow responses. The queue approach is clean to reason about and extend (e.g., adding tool-call events in future).
+The streaming endpoint uses an `asyncio.Queue` to merge the agent stream with a periodic heartbeat, so slow responses don't cause client timeouts. The same queue can carry additional event types, such as tool calls.
 
 ### User isolation at the repository level
-All DB queries filter by both `session_id` and `user_id`. There is no auth middleware — `user_id` is a plain string passed in the request body — but ownership is enforced at query time. This means a user who guesses another session's UUID still gets a 404, which is sufficient for the scope of this assignment. In production, this would be backed by JWT claims rather than a request body field.
+All queries filter by both `session_id` and `user_id`; a session belonging to another user returns 404. There is no auth middleware: `user_id` comes from the request. A production deployment would take it from JWT claims.
 
 ### SQLite for tests
-Integration tests use SQLite (via `aiosqlite`) instead of a live PostgreSQL instance. This keeps tests fast and dependency-free. The one caveat is that PostgreSQL-specific types (UUID, ENUM) are abstracted away by SQLAlchemy, so the tests still exercise the full ORM layer correctly. For CI/CD, a real Postgres test container would be preferable.
+Integration tests use SQLite via `aiosqlite`, so they run quickly without a separate database. SQLAlchemy abstracts PostgreSQL-specific UUID and ENUM types. For CI/CD, testing against a real PostgreSQL container would be preferable.
