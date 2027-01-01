@@ -21,7 +21,7 @@ python -m pytest -q
 ## Pull requests
 
 1. Open an issue first for larger changes.
-2. Create a branch from `master`.
+2. Create a branch from `main`.
 3. Keep changes focused and add or update tests.
 4. Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `ci:`, `chore:`).
 5. Make sure `python -m pytest -q` passes and update `CHANGELOG.md` when behavior changes.

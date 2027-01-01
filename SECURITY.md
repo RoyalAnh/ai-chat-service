@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes are applied to the latest commit on `master`.
+Security fixes are applied to the latest commit on `main`.
 
 ## Reporting a vulnerability
 
