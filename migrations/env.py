@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 
 # Bring in our models so Alembic can detect schema
+from app.config import settings
 from app.database import Base
 import app.models.db  # noqa: F401 — register all models
 
@@ -18,10 +19,12 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
+# ConfigParser interpolates "%", so escape before storing the URL on the Alembic config.
+config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
+
 
 def get_url() -> str:
-    import os
-    return os.getenv("DATABASE_URL", config.get_main_option("sqlalchemy.url"))
+    return settings.DATABASE_URL
 
 
 def run_migrations_offline() -> None:

@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: chatpass
       POSTGRES_DB: chatdb
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -20,10 +20,13 @@ services:
   app:
     build: .
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       DATABASE_URL: postgresql+asyncpg://chatuser:chatpass@db:5432/chatdb
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?OPENAI_API_KEY is required}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      AGENT_NAME: ${AGENT_NAME:-Assistant}
+      HEARTBEAT_INTERVAL: ${HEARTBEAT_INTERVAL:-15}
     depends_on:
       db:
         condition: service_healthy
