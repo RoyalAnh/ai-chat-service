@@ -4,6 +4,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 
+![Streaming chat demo: curl receives SSE deltas and ends with agent.message.done](docs/demo.gif)
+
 Adding multi-turn AI chat to an application means storing conversations, sending the right context to a model, and streaming replies without mixing users' data. AI Chat Service handles this as a backend API built with FastAPI, the OpenAI Agents SDK, and PostgreSQL. It keeps each user's sessions separate and lets you switch LLM providers through configuration.
 
 ## Quick start
