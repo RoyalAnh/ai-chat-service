@@ -8,6 +8,7 @@ from starlette.responses import StreamingResponse
 from starlette.types import Send
 
 from app.database import finalize_session, get_db
+from app.dependencies import get_current_user_id, resolve_request_user_id
 from app.repositories.chat import ChatRepository, SessionNotFoundError
 from app.schemas.chat import ChatRequest, SessionHistoryOut, MessageOut
 from app.services.chat import prepare_chat_turn, stream_chat
@@ -66,8 +67,9 @@ async def health():
 async def chat_stream(
     body: ChatRequest,
     db: AsyncSession = Depends(get_db),
+    authenticated_user_id: str = Depends(get_current_user_id),
 ):
-    user_id = body.user_id
+    user_id = resolve_request_user_id(authenticated_user_id, body.user_id)
     lock = await try_acquire_session_turn_lock(db, body.session_id)
     if lock is None:
         raise HTTPException(
@@ -117,11 +119,13 @@ async def chat_stream(
 @router.get("/sessions/{session_id}/history", response_model=SessionHistoryOut)
 async def get_session_history(
     session_id: uuid.UUID,
-    user_id: str = Query(..., min_length=1, max_length=255),
+    user_id: str | None = Query(default=None, min_length=1, max_length=255),
     db: AsyncSession = Depends(get_db),
+    authenticated_user_id: str = Depends(get_current_user_id),
 ):
+    resolved_user_id = resolve_request_user_id(authenticated_user_id, user_id)
     repo = ChatRepository(db)
-    session = await repo.get_session_history(session_id, user_id)
+    session = await repo.get_session_history(session_id, resolved_user_id)
 
     if session is None:
         raise HTTPException(
@@ -145,11 +149,13 @@ async def get_session_history(
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_session(
     session_id: uuid.UUID,
-    user_id: str = Query(..., min_length=1, max_length=255),
+    user_id: str | None = Query(default=None, min_length=1, max_length=255),
     db: AsyncSession = Depends(get_db),
+    authenticated_user_id: str = Depends(get_current_user_id),
 ):
+    resolved_user_id = resolve_request_user_id(authenticated_user_id, user_id)
     repo = ChatRepository(db)
-    deleted = await repo.delete_session(session_id, user_id)
+    deleted = await repo.delete_session(session_id, resolved_user_id)
     if not deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

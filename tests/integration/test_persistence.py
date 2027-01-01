@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models.db import ChatMessage, MessageRole
+from tests.conftest import auth_header
 
 
 async def _mock_agent(message: str, history: list):
@@ -73,7 +74,7 @@ async def test_session_isolation(client, sample_user_id):
     # Different user tries to access the session
     response = await client.get(
         f"/api/v1/sessions/{session_id}/history",
-        params={"user_id": "other-user-999"},
+        headers=auth_header("other-user-999"),
     )
     assert response.status_code == 404
 

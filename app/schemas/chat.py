@@ -6,12 +6,14 @@ from pydantic import BaseModel, Field, field_validator
 
 class ChatRequest(BaseModel):
     session_id: uuid.UUID
-    user_id: str = Field(..., min_length=1, max_length=255)
+    user_id: str | None = Field(default=None, min_length=1, max_length=255)
     message: str = Field(..., min_length=1, max_length=8000)
 
     @field_validator("user_id")
     @classmethod
-    def reject_blank_user_id(cls, value: str) -> str:
+    def reject_blank_user_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         if not value.strip():
             raise ValueError("must not be blank")
         return value
