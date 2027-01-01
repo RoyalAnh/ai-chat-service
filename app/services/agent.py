@@ -20,12 +20,6 @@ CLIENT_ERROR_MESSAGE = "The assistant could not complete this response."
 
 _OUTPUT_TEXT_DELTA = "response.output_text.delta"
 _TERMINAL_ERROR_EVENTS = {"response.failed", "response.incomplete", "error"}
-_SDK_TASK_ATTRS = (
-    "_run_impl_task",
-    "_input_guardrails_task",
-    "_output_guardrails_task",
-)
-
 _openai_client: AsyncOpenAI | None = None
 _agent: Agent | None = None
 
@@ -64,11 +58,7 @@ def build_agent() -> Agent:
 
 
 def _raise_if_cancelled() -> None:
-    """Re-raise if this task was cancelled.
-
-    openai-agents 0.0.11 swallows CancelledError inside stream_events(), so the
-    caller must restore cancellation instead of treating the stream as complete.
-    """
+    """Re-raise if this task was cancelled."""
     task = asyncio.current_task()
     if task is not None and task.cancelling():
         raise asyncio.CancelledError
@@ -88,46 +78,18 @@ async def _aclose_async_iterator(iterator: AsyncIterator[Any] | None) -> None:
         logger.exception("Failed to close agent event iterator")
 
 
-async def _stop_sdk_tasks(result: Any) -> None:
-    tasks: list[asyncio.Task[Any]] = []
-    for attr in _SDK_TASK_ATTRS:
-        task = getattr(result, attr, None)
-        if not isinstance(task, asyncio.Task):
-            continue
-        if not task.done():
-            task.cancel()
-        tasks.append(task)
-
-    if not tasks:
-        return
-
-    await asyncio.gather(*tasks, return_exceptions=True)
-    _raise_if_cancelled()
-
-
 async def stop_streamed_run(result: Any, event_stream: AsyncIterator[Any] | None) -> None:
-    """Close the SDK event iterator and stop background run tasks.
+    """Cancel an in-flight streamed run and close its public event iterator.
 
-    openai-agents 0.0.11 has no public cancel() API. Closing stream_events() does
-    not reliably run _cleanup_tasks(), so this helper uses cancel() when present
-    and otherwise falls back to the private cleanup used by that version.
+    openai-agents 0.30.0 exposes RunResultStreaming.cancel() for this. After
+    cancel(), the SDK asks callers to finish consuming or close stream_events().
     """
+    if result is not None and not getattr(result, "is_complete", False):
+        cancel = getattr(result, "cancel", None)
+        if callable(cancel):
+            cancel()
+
     await _aclose_async_iterator(event_stream)
-
-    if result is None:
-        return
-
-    cancel = getattr(result, "cancel", None)
-    if callable(cancel):
-        maybe_awaitable = cancel()
-        if asyncio.iscoroutine(maybe_awaitable) or asyncio.isfuture(maybe_awaitable):
-            await maybe_awaitable
-    else:
-        cleanup = getattr(result, "_cleanup_tasks", None)
-        if callable(cleanup):
-            cleanup()
-
-    await _stop_sdk_tasks(result)
 
 
 def _event_type(data: Any) -> str | None:

@@ -10,14 +10,17 @@ from app.services.agent import CLIENT_ERROR_MESSAGE, stream_agent_response
 class _FakeStreamResult:
     def __init__(self, events):
         self._events = events
-        self.cleaned_up = False
+        self.cancelled = False
+        self.is_complete = False
 
     async def stream_events(self):
         for event in self._events:
             yield event
+        self.is_complete = True
 
-    def _cleanup_tasks(self):
-        self.cleaned_up = True
+    def cancel(self, mode="immediate"):
+        self.cancelled = True
+        self.is_complete = True
 
 
 def _raw(event_type: str, delta=None):
@@ -54,7 +57,7 @@ async def test_forwards_only_output_text_deltas():
         ("delta", {"text": " world"}),
         ("done", {"full_response": "Hello world"}),
     ]
-    assert fake_result.cleaned_up is True
+    assert fake_result.cancelled is False
 
 
 @pytest.mark.asyncio

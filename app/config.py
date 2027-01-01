@@ -1,8 +1,10 @@
 from pydantic import ValidationError, field_validator
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env")
+
     DATABASE_URL: str = "postgresql+asyncpg://chatuser:chatpass@localhost:5432/chatdb"
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-4o-mini"
@@ -11,9 +13,6 @@ class Settings(BaseSettings):
     CONTEXT_MAX_MESSAGES: int = 20
     CONTEXT_MAX_CHARS: int = 16000
     JWT_SECRET: str = ""
-
-    class Config:
-        env_file = ".env"
 
     @field_validator("JWT_SECRET")
     @classmethod
