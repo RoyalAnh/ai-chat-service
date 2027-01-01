@@ -1,5 +1,9 @@
 # AI Chat Service
 
+[![CI](https://github.com/RoyalAnh/ai-chat-service/actions/workflows/ci.yml/badge.svg)](https://github.com/RoyalAnh/ai-chat-service/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
+
 Adding multi-turn AI chat to an application means storing conversations, sending the right context to a model, and streaming replies without mixing users' data. AI Chat Service handles this as a backend API built with FastAPI, the OpenAI Agents SDK, and PostgreSQL. It keeps each user's sessions separate and lets you switch LLM providers through configuration.
 
 ## Quick start
@@ -113,3 +117,7 @@ flowchart LR
 ## Tests
 
 Run `python -m pytest -q` (uses mocked LLM responses and SQLite).
+
+## License
+
+[MIT](LICENSE) © 2026-2027 Phạm Quang Anh
