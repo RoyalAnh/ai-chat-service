@@ -1,6 +1,6 @@
 """
 Integration test: verify messages are correctly persisted after a chat turn.
-Uses a real test DB (SQLite in-memory), mocks the LLM.
+Uses a real test DB (SQLite file ./test.db), mocks the LLM.
 """
 import json
 import uuid
