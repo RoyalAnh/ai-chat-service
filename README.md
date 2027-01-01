@@ -82,29 +82,11 @@ History and delete also require the bearer token. Another user's session returns
 
 ## Supported providers
 
-Works with OpenAI, Google Gemini, Anthropic Claude, OpenRouter, DeepSeek, and any OpenAI-compatible API.
-
-| `LLM_PROVIDER` | Key variable | Example model |
-|---|---|---|
-| `openai` | `OPENAI_API_KEY` | `gpt-6-luna` |
-| `gemini` | `GEMINI_API_KEY` | `gemini-2.5-flash-lite` |
-| `anthropic` | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` |
-| `openrouter` | `OPENROUTER_API_KEY` | `liquid/lfm-3-1.7b:free` |
-| `deepseek` | `DEEPSEEK_API_KEY` | Set `LLM_MODEL` to a model ID from DeepSeek |
-| `custom` | `OPENAI_API_KEY` | `llama3.2` (set `OPENAI_BASE_URL`, e.g. `http://host.docker.internal:11434/v1` for Ollama in Docker) |
+Works with OpenAI, Google Gemini, Anthropic Claude, OpenRouter, DeepSeek, and any OpenAI-compatible API (such as Ollama or Groq), selected via `LLM_PROVIDER`; more providers will be added over time.
 
 ## Configuration
 
-| Variable | Default | Description |
-|---|---|---|
-| `JWT_SECRET` | none (required) | HS256 secret, at least 32 characters; the app will not start without it |
-| `LLM_PROVIDER` | `openai` | Provider from the table above |
-| `LLM_MODEL` | provider default | Overrides the provider's default model |
-| `OPENAI_BASE_URL` | empty | Overrides the provider endpoint; required for `custom` |
-| `DATABASE_URL` | local PostgreSQL | Local runs only; Compose overrides it to use its own database |
-| `CONTEXT_MAX_MESSAGES` / `CONTEXT_MAX_CHARS` | `20` / `16000` | Limits on recent history sent to the model |
-
-See [.env.example](.env.example) for all variables. If the selected provider's API key is missing, the service still starts, but chat requests end with `agent.workflow.failed` and the configuration error is written to the server log. Local Ollama servers can run without a key.
+Copy `.env.example` to `.env` and set `LLM_PROVIDER`, the matching API key, and `JWT_SECRET`; all other settings have sensible defaults (see [.env.example](.env.example)).
 
 ## Architecture
 
