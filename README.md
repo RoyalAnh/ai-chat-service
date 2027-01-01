@@ -2,6 +2,8 @@
 
 A streaming AI chat service built with FastAPI, OpenAI Agents SDK, and PostgreSQL.
 
+Verified end-to-end with OpenAI gpt-6-luna on 2027-01-01.
+
 Clients send a UUID `session_id` and a message. The service creates the session if it does not exist, stores the user message, sends recent history to the agent, streams the reply over Server-Sent Events (SSE), then stores the assistant reply.
 
 ## How a chat turn works
@@ -28,8 +30,8 @@ flowchart LR
 ## Requirements
 
 - Docker and Docker Compose (for the full stack, or for PostgreSQL when running the app locally)
-- Python 3.11 (for a local app process and for tests)
-- An OpenAI API key
+- Python 3.12 or newer for a local app process and tests (the Docker image uses Python 3.13)
+- An OpenAI API key, or credentials for another OpenAI-compatible provider
 - A `JWT_SECRET` of at least 32 characters
 
 ## Environment variables
@@ -39,30 +41,53 @@ Settings are loaded from the process environment and from a local `.env` file. C
 | Variable | Default in `app/config.py` | Purpose |
 |---|---|---|
 | `DATABASE_URL` | `postgresql+asyncpg://chatuser:chatpass@localhost:5432/chatdb` | Async SQLAlchemy URL |
-| `OPENAI_API_KEY` | empty string | OpenAI API key used by the Agents SDK |
-| `OPENAI_MODEL` | `gpt-4o-mini` | Model name passed to the agent |
+| `OPENAI_API_KEY` | empty string | API key for OpenAI or another OpenAI-compatible provider. May be empty when `OPENAI_BASE_URL` points at `localhost`, `127.0.0.1`, or `host.docker.internal` (for example Ollama); the app then uses a dummy key. |
+| `OPENAI_MODEL` | `gpt-6-luna` | Model name passed to the agent |
+| `OPENAI_BASE_URL` | empty string | OpenAI-compatible API base URL. Empty means official OpenAI (`https://api.openai.com/v1`). |
+| `OPENAI_API_MODE` | empty, then resolved at startup | `responses` or `chat_completions`. Default is `responses` when `OPENAI_BASE_URL` is empty and `chat_completions` when it is set. Any other value is rejected at startup. |
+| `OPENAI_TRACING_DISABLED` | `false` | Disable Agents SDK tracing. Tracing is also disabled automatically when `OPENAI_BASE_URL` is set to a host other than OpenAI. |
 | `AGENT_NAME` | `Assistant` | Agent display name |
 | `HEARTBEAT_INTERVAL` | `15` | Seconds between SSE `heartbeat` events |
 | `CONTEXT_MAX_MESSAGES` | `20` | Maximum prior messages sent to the agent |
 | `CONTEXT_MAX_CHARS` | `16000` | Maximum combined character length of those prior messages |
 | `JWT_SECRET` | empty, then rejected at startup | HS256 secret; must be at least 32 characters after trimming |
 
-The process environment overrides values from `.env`. The app does not start if `JWT_SECRET` is missing or shorter than 32 characters.
+The process environment overrides values from `.env`. The app does not start if `JWT_SECRET` is missing or shorter than 32 characters, or if `OPENAI_API_MODE` is set to a value other than `responses` or `chat_completions`.
+
+## Using other providers
+
+The service talks to providers through the OpenAI-compatible client. Set `OPENAI_BASE_URL` to use another provider that implements the same HTTP API. The variable names stay `OPENAI_*` for every provider.
+
+Official OpenAI is the path that has been exercised with a live API in this repository. The other rows below are configuration examples.
+
+| Provider | `OPENAI_BASE_URL` | Example `OPENAI_MODEL` | Notes |
+|---|---|---|---|
+| OpenAI | leave empty | `gpt-6-luna` | Default path. Uses the Responses API unless `OPENAI_API_MODE=chat_completions`. |
+| OpenRouter | `https://openrouter.ai/api/v1` | `openai/gpt-6-luna` | Set `OPENAI_API_KEY` to an OpenRouter key. |
+| Groq | `https://api.groq.com/openai/v1` | `llama-3.1-8b-instant` | Set `OPENAI_API_KEY` to a Groq key. |
+| DeepSeek | `https://api.deepseek.com` | `deepseek-chat` | Set `OPENAI_API_KEY` to a DeepSeek key. |
+| Gemini | `https://generativelanguage.googleapis.com/v1beta/openai/` | `gemini-2.0-flash` | Set `OPENAI_API_KEY` to a Gemini API key. |
+| Ollama | `http://host.docker.internal:11434/v1` | `llama3.2` | From Docker Compose, use `host.docker.internal` so the container can reach Ollama on the host. `OPENAI_API_KEY` may be empty. |
+
+When `OPENAI_BASE_URL` is set, the default API mode is `chat_completions`, which is the mode most OpenAI-compatible providers support. Tracing is turned off automatically unless the base URL is official OpenAI.
 
 When the stack is started with Docker Compose, `docker-compose.yml` sets container environment variables as follows:
 
 | Variable | Compose behavior |
 |---|---|
 | `DATABASE_URL` | Always overridden to `postgresql+asyncpg://chatuser:chatpass@db:5432/chatdb`. A `localhost` URL in `.env` is ignored inside the Compose app container. |
-| `OPENAI_API_KEY` | Required from the host environment or `.env` (`${OPENAI_API_KEY:?...}`). |
+| `OPENAI_API_KEY` | `${OPENAI_API_KEY:-}`. Official OpenAI still needs a real key. Local providers such as Ollama can leave it empty. |
 | `JWT_SECRET` | Required from the host environment or `.env` (`${JWT_SECRET:?...}`). |
-| `OPENAI_MODEL` | `${OPENAI_MODEL:-gpt-4o-mini}` |
+| `OPENAI_MODEL` | `${OPENAI_MODEL:-gpt-6-luna}` |
+| `OPENAI_BASE_URL` | `${OPENAI_BASE_URL:-}` |
+| `OPENAI_API_MODE` | `${OPENAI_API_MODE:-}` |
+| `OPENAI_TRACING_DISABLED` | `${OPENAI_TRACING_DISABLED:-false}` |
 | `AGENT_NAME` | `${AGENT_NAME:-Assistant}` |
 | `HEARTBEAT_INTERVAL` | `${HEARTBEAT_INTERVAL:-15}` |
 | `CONTEXT_MAX_MESSAGES` | `${CONTEXT_MAX_MESSAGES:-20}` |
 | `CONTEXT_MAX_CHARS` | `${CONTEXT_MAX_CHARS:-16000}` |
 
-Compose also interpolates the whole file, so `OPENAI_API_KEY` and `JWT_SECRET` must be set even when you start only the `db` service.
+Compose also interpolates the whole file, so `JWT_SECRET` must be set even when you start only the `db` service.
 
 PostgreSQL in Compose uses `POSTGRES_USER=chatuser`, `POSTGRES_PASSWORD=chatpass`, and `POSTGRES_DB=chatdb`. Those values match the default `DATABASE_URL`. They are local development defaults, not production secrets.
 
@@ -91,14 +116,16 @@ Copy-Item .env.example .env
 
 Edit `.env`:
 
-- Set `OPENAI_API_KEY` to your key.
-- Set `JWT_SECRET` to a random string of at least 32 characters, for example:
+- Set `OPENAI_API_KEY` to your key. For Ollama on localhost you may leave it empty.
+- Set `OPENAI_MODEL` to the model you want to call.
+- Leave `OPENAI_BASE_URL` empty for official OpenAI, or set it to another provider from the table above.
+- Replace `JWT_SECRET=change-me` with a random string of at least 32 characters, for example:
 
 ```bash
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-On Windows, use `py -3.11` if `python` is not on `PATH`.
+On Windows, use `py -3.12` if `python` is not on `PATH`.
 
 ### Docker Compose
 
@@ -127,14 +154,14 @@ Use this path to run the FastAPI process on the host. The app still needs Postgr
 Unix:
 
 ```bash
-python3.11 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 ```
 
 Windows PowerShell:
 
 ```powershell
-py -3.11 -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
