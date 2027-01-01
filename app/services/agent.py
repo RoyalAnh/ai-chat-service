@@ -17,6 +17,7 @@ from openai import AsyncOpenAI
 
 from app.config import (
     OFFICIAL_OPENAI_BASE_URL,
+    PROVIDER_DEFAULTS,
     is_local_openai_base_url,
     is_official_openai_base_url,
     normalize_openai_base_url,
@@ -47,11 +48,22 @@ def _env_or_setting(name: str, setting_value: str) -> str:
     return (setting_value or "").strip()
 
 
+def resolve_llm_provider() -> str:
+    provider = _env_or_setting("LLM_PROVIDER", settings.LLM_PROVIDER).lower()
+    return provider or "openai"
+
+
 def resolve_openai_base_url() -> str:
-    """Prefer a non-empty process environment value over .env/settings."""
-    return normalize_openai_base_url(
+    """Prefer a non-empty OPENAI_BASE_URL override, then the provider default."""
+    override = normalize_openai_base_url(
         _env_or_setting("OPENAI_BASE_URL", settings.OPENAI_BASE_URL)
     )
+    if override:
+        return override
+    provider = resolve_llm_provider()
+    if provider in {"openai", "custom"}:
+        return ""
+    return PROVIDER_DEFAULTS.get(provider, {}).get("base_url", "")
 
 
 def resolve_openai_api_mode() -> str:
@@ -62,9 +74,13 @@ def resolve_openai_api_mode() -> str:
                 'OPENAI_API_MODE must be "responses" or "chat_completions"'
             )
         return mode
-    if resolve_openai_base_url():
-        return "chat_completions"
-    return "responses"
+    provider = resolve_llm_provider()
+    base_url = resolve_openai_base_url()
+    if provider == "openai":
+        return "chat_completions" if base_url else "responses"
+    if provider == "custom":
+        return "chat_completions" if base_url else "responses"
+    return PROVIDER_DEFAULTS.get(provider, {}).get("api_mode") or "chat_completions"
 
 
 def resolve_tracing_disabled() -> bool:
@@ -75,7 +91,28 @@ def resolve_tracing_disabled() -> bool:
         explicit = bool(settings.OPENAI_TRACING_DISABLED)
     if explicit:
         return True
+    if resolve_llm_provider() != "openai":
+        return True
     return not is_official_openai_base_url(resolve_openai_base_url())
+
+
+def resolve_llm_model() -> str:
+    llm_model = _env_or_setting("LLM_MODEL", settings.LLM_MODEL)
+    if llm_model:
+        return llm_model
+    provider = resolve_llm_provider()
+    openai_model = _env_or_setting("OPENAI_MODEL", settings.OPENAI_MODEL)
+    if provider in {"openai", "custom"}:
+        return openai_model or "gpt-6-luna"
+    default_model = PROVIDER_DEFAULTS.get(provider, {}).get("model", "")
+    if default_model:
+        return default_model
+    return openai_model or "gpt-6-luna"
+
+
+def resolve_provider_api_key_var() -> str:
+    provider = resolve_llm_provider()
+    return PROVIDER_DEFAULTS.get(provider, PROVIDER_DEFAULTS["openai"])["key_var"]
 
 
 def resolve_openai_api_key() -> str:
@@ -83,10 +120,14 @@ def resolve_openai_api_key() -> str:
 
     Local OpenAI-compatible servers such as Ollama can run without a real key.
     """
-    api_key = (os.getenv("OPENAI_API_KEY") or settings.OPENAI_API_KEY or "").strip()
+    key_var = resolve_provider_api_key_var()
+    setting_value = str(getattr(settings, key_var, "") or "")
+    api_key = (os.getenv(key_var) or setting_value or "").strip()
     if api_key:
         return api_key
-    if is_local_openai_base_url(resolve_openai_base_url()):
+    if resolve_llm_provider() in {"openai", "custom"} and is_local_openai_base_url(
+        resolve_openai_base_url()
+    ):
         return LOCAL_DUMMY_API_KEY
     return ""
 
@@ -100,9 +141,10 @@ def configure_openai_agents() -> Agent:
 
     api_key = resolve_openai_api_key()
     if not api_key:
-        raise RuntimeError(
-            "OPENAI_API_KEY is missing. Set OPENAI_API_KEY in the process environment or in .env."
-        )
+        raise RuntimeError(f"{resolve_provider_api_key_var()} is missing.")
+
+    if resolve_llm_provider() == "custom" and not resolve_openai_base_url():
+        raise RuntimeError("OPENAI_BASE_URL is missing.")
 
     base_url = resolve_openai_base_url()
     api_mode = resolve_openai_api_mode()
@@ -122,11 +164,11 @@ def configure_openai_agents() -> Agent:
 
     if api_mode == "chat_completions":
         model: Any = OpenAIChatCompletionsModel(
-            model=settings.OPENAI_MODEL,
+            model=resolve_llm_model(),
             openai_client=_openai_client,
         )
     else:
-        model = settings.OPENAI_MODEL
+        model = resolve_llm_model()
 
     _agent = Agent(
         name=settings.AGENT_NAME,

@@ -53,3 +53,14 @@ def test_load_settings_error_omits_secret_values(monkeypatch, tmp_path):
     assert "JWT_SECRET" in message
     assert secret not in message
     assert "input_value" not in message
+
+
+def test_extra_env_keys_are_ignored(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JWT_SECRET", "a" * 32)
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-secret-value")
+    monkeypatch.setenv("UNUSED_PROVIDER_TOKEN", "should-be-ignored-secret")
+
+    loaded = Settings(_env_file=None)
+    assert loaded.GEMINI_API_KEY == "gemini-secret-value"
+    assert not hasattr(loaded, "UNUSED_PROVIDER_TOKEN")
