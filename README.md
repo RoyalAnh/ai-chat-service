@@ -120,6 +120,12 @@ flowchart LR
 
 Run `python -m pytest -q` (uses mocked LLM responses and SQLite).
 
+## Agensi skill
+
+`agensi-skill/` is an agent skill that sets up, runs, and integrates this backend from a coding agent. See [agensi-skill/README.md](agensi-skill/README.md).
+
+<!-- Agensi listing: add the public listing URL here after the skill is published. -->
+
 ## License
 
 [MIT](LICENSE) © 2026-2027 Phạm Quang Anh
