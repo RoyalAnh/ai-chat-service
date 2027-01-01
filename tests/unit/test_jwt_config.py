@@ -39,3 +39,17 @@ def test_valid_jwt_secret_is_accepted(monkeypatch, tmp_path):
 
     loaded = Settings(_env_file=None)
     assert loaded.JWT_SECRET == "a" * 32
+
+
+def test_load_settings_error_omits_secret_values(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    secret = "short-secret"
+    monkeypatch.setenv("JWT_SECRET", secret)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        load_settings()
+
+    message = str(exc_info.value)
+    assert "JWT_SECRET" in message
+    assert secret not in message
+    assert "input_value" not in message

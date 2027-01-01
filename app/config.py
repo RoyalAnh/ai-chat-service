@@ -36,8 +36,23 @@ def is_official_openai_base_url(base_url: str | None) -> bool:
     return hostname in OFFICIAL_OPENAI_HOSTS
 
 
+def format_settings_error(exc: ValidationError) -> str:
+    """Return a configuration error that names fields and omits secret values."""
+    parts: list[str] = []
+    for err in exc.errors(include_input=False, include_url=False):
+        loc = ".".join(str(item) for item in err.get("loc", ()) if item != "__root__")
+        msg = str(err.get("msg") or "invalid value")
+        if loc:
+            parts.append(f"{loc}: {msg}")
+        else:
+            parts.append(msg)
+    if not parts:
+        return "Configuration error: invalid settings."
+    return "Configuration error: " + "; ".join(parts)
+
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     DATABASE_URL: str = "postgresql+asyncpg://chatuser:chatpass@localhost:5432/chatdb"
     OPENAI_API_KEY: str = ""
@@ -93,13 +108,7 @@ def load_settings() -> Settings:
     try:
         return Settings()
     except ValidationError as exc:
-        error_text = str(exc)
-        if "JWT_SECRET" in error_text:
-            raise RuntimeError(
-                "Configuration error: JWT_SECRET is required and must be a random "
-                "string of at least 32 characters."
-            ) from exc
-        raise RuntimeError(f"Configuration error: {error_text}") from exc
+        raise RuntimeError(format_settings_error(exc)) from None
 
 
 settings = load_settings()
