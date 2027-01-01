@@ -1,13 +1,27 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class ChatRequest(BaseModel):
     session_id: uuid.UUID
-    user_id: str = Field(..., min_length=1)
-    message: str = Field(..., min_length=1)
+    user_id: str = Field(..., min_length=1, max_length=255)
+    message: str = Field(..., min_length=1, max_length=8000)
+
+    @field_validator("user_id")
+    @classmethod
+    def reject_blank_user_id(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be blank")
+        return value
+
+    @field_validator("message")
+    @classmethod
+    def reject_blank_message(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("must not be blank")
+        return value
 
 
 class MessageOut(BaseModel):
@@ -33,7 +47,7 @@ class DoneEvent(BaseModel):
 
 
 class FailedEvent(BaseModel):
-    error: str
+    error: str = "The assistant could not complete this response."
 
 
 class HeartbeatEvent(BaseModel):

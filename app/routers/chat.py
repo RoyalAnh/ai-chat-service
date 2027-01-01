@@ -1,15 +1,60 @@
+import asyncio
+import logging
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.responses import StreamingResponse
+from starlette.types import Send
 
-from app.database import get_db
-from app.repositories.chat import ChatRepository
+from app.database import finalize_session, get_db
+from app.repositories.chat import ChatRepository, SessionNotFoundError
 from app.schemas.chat import ChatRequest, SessionHistoryOut, MessageOut
-from app.services.chat import stream_chat
+from app.services.chat import prepare_chat_turn, stream_chat
+from app.services.session_lock import try_acquire_session_turn_lock
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1")
+
+
+async def _aclose_body_iterator(iterator) -> None:
+    aclose = getattr(iterator, "aclose", None)
+    if not callable(aclose):
+        return
+
+    close_task = asyncio.ensure_future(aclose())
+    try:
+        await asyncio.shield(close_task)
+    except asyncio.CancelledError:
+        await close_task
+        raise
+    except Exception:
+        logger.exception("Failed to close SSE response iterator")
+
+
+class SSEStreamingResponse(StreamingResponse):
+    """StreamingResponse that always closes the body iterator on exit or cancel."""
+
+    async def stream_response(self, send: Send) -> None:
+        await send(
+            {
+                "type": "http.response.start",
+                "status": self.status_code,
+                "headers": self.raw_headers,
+            }
+        )
+        try:
+            async for chunk in self.body_iterator:
+                if not isinstance(chunk, bytes):
+                    chunk = chunk.encode(self.charset)
+                await send(
+                    {"type": "http.response.body", "body": chunk, "more_body": True}
+                )
+
+            await send({"type": "http.response.body", "body": b"", "more_body": False})
+        finally:
+            await _aclose_body_iterator(self.body_iterator)
 
 
 @router.get("/health")
@@ -22,8 +67,45 @@ async def chat_stream(
     body: ChatRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    return StreamingResponse(
-        stream_chat(db, body.session_id, body.user_id, body.message),
+    user_id = body.user_id
+    lock = await try_acquire_session_turn_lock(db, body.session_id)
+    if lock is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A chat turn is already in progress for this session",
+        )
+
+    try:
+        user_message = await prepare_chat_turn(
+            db, body.session_id, user_id, body.message
+        )
+    except SessionNotFoundError:
+        await lock.release()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session not found",
+        )
+    except Exception:
+        await lock.release()
+        raise
+
+    async def locked_stream():
+        try:
+            async for chunk in stream_chat(
+                db, body.session_id, body.message, user_message.id
+            ):
+                yield chunk
+        finally:
+            try:
+                await lock.release()
+            finally:
+                # FastAPI closes yield dependencies before the streaming body is
+                # sent, so the request session may be reused and must be closed
+                # here on success, error, or disconnect.
+                await finalize_session(db, rollback=True)
+
+    return SSEStreamingResponse(
+        locked_stream(),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -35,7 +117,7 @@ async def chat_stream(
 @router.get("/sessions/{session_id}/history", response_model=SessionHistoryOut)
 async def get_session_history(
     session_id: uuid.UUID,
-    user_id: str,
+    user_id: str = Query(..., min_length=1, max_length=255),
     db: AsyncSession = Depends(get_db),
 ):
     repo = ChatRepository(db)
@@ -55,7 +137,7 @@ async def get_session_history(
                 content=msg.content,
                 created_at=msg.created_at,
             )
-            for msg in sorted(session.messages, key=lambda m: m.created_at)
+            for msg in sorted(session.messages, key=lambda m: m.sequence)
         ],
     )
 
@@ -63,7 +145,7 @@ async def get_session_history(
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_session(
     session_id: uuid.UUID,
-    user_id: str,
+    user_id: str = Query(..., min_length=1, max_length=255),
     db: AsyncSession = Depends(get_db),
 ):
     repo = ChatRepository(db)
