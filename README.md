@@ -31,7 +31,7 @@ flowchart LR
 
 - Docker and Docker Compose (for the full stack, or for PostgreSQL when running the app locally)
 - Python 3.12 or newer for a local app process and tests (the Docker image uses Python 3.13)
-- An OpenAI API key, or credentials for another OpenAI-compatible provider
+- An API key for the selected provider (`LLM_PROVIDER`)
 - A `JWT_SECRET` of at least 32 characters
 
 ## Environment variables
@@ -41,42 +41,63 @@ Settings are loaded from the process environment and from a local `.env` file. C
 | Variable | Default in `app/config.py` | Purpose |
 |---|---|---|
 | `DATABASE_URL` | `postgresql+asyncpg://chatuser:chatpass@localhost:5432/chatdb` | Async SQLAlchemy URL |
-| `OPENAI_API_KEY` | empty string | API key for OpenAI or another OpenAI-compatible provider. May be empty when `OPENAI_BASE_URL` points at `localhost`, `127.0.0.1`, or `host.docker.internal` (for example Ollama); the app then uses a dummy key. |
-| `OPENAI_MODEL` | `gpt-6-luna` | Model name passed to the agent |
-| `OPENAI_BASE_URL` | empty string | OpenAI-compatible API base URL. Empty means official OpenAI (`https://api.openai.com/v1`). |
-| `OPENAI_API_MODE` | empty, then resolved at startup | `responses` or `chat_completions`. Default is `responses` when `OPENAI_BASE_URL` is empty and `chat_completions` when it is set. Any other value is rejected at startup. |
-| `OPENAI_TRACING_DISABLED` | `false` | Disable Agents SDK tracing. Tracing is also disabled automatically when `OPENAI_BASE_URL` is set to a host other than OpenAI. |
+| `LLM_PROVIDER` | `openai` | Provider selector: `openai`, `gemini`, `anthropic`, `openrouter`, `deepseek`, or `custom`. |
+| `LLM_MODEL` | empty string | Model name passed to the agent. When empty, `OPENAI_MODEL` is used for `openai` and `custom`; other providers use their built-in default model. |
+| `OPENAI_API_KEY` | empty string | API key for `openai` and `custom`. May be empty for `custom` when `OPENAI_BASE_URL` points at `localhost`, `127.0.0.1`, or `host.docker.internal` (for example Ollama); the app then uses a dummy key. |
+| `GEMINI_API_KEY` | empty string | API key used when `LLM_PROVIDER=gemini`. |
+| `ANTHROPIC_API_KEY` | empty string | API key used when `LLM_PROVIDER=anthropic`. |
+| `OPENROUTER_API_KEY` | empty string | API key used when `LLM_PROVIDER=openrouter`. |
+| `DEEPSEEK_API_KEY` | empty string | API key used when `LLM_PROVIDER=deepseek`. |
+| `OPENAI_MODEL` | `gpt-6-luna` | Backward-compatible model name used when `LLM_MODEL` is empty. |
+| `OPENAI_BASE_URL` | empty string | Optional override of the selected provider base URL. Required when `LLM_PROVIDER=custom`. |
+| `OPENAI_API_MODE` | empty, then resolved at startup | Optional override: `responses` or `chat_completions`. Any other value is rejected at startup. |
+| `OPENAI_TRACING_DISABLED` | `false` | Disable Agents SDK tracing. Tracing is also disabled automatically when `LLM_PROVIDER` is not `openai`, or when `OPENAI_BASE_URL` points at a host other than OpenAI. |
 | `AGENT_NAME` | `Assistant` | Agent display name |
 | `HEARTBEAT_INTERVAL` | `15` | Seconds between SSE `heartbeat` events |
 | `CONTEXT_MAX_MESSAGES` | `20` | Maximum prior messages sent to the agent |
 | `CONTEXT_MAX_CHARS` | `16000` | Maximum combined character length of those prior messages |
 | `JWT_SECRET` | empty, then rejected at startup | HS256 secret; must be at least 32 characters after trimming |
 
-The process environment overrides values from `.env`. The app does not start if `JWT_SECRET` is missing or shorter than 32 characters, or if `OPENAI_API_MODE` is set to a value other than `responses` or `chat_completions`.
+The process environment overrides values from `.env`. Extra keys in `.env` are ignored. The app does not start if `JWT_SECRET` is missing or shorter than 32 characters, if `LLM_PROVIDER` is not one of the allowed values, if `OPENAI_API_MODE` is set to a value other than `responses` or `chat_completions`, or if the selected provider key is missing. Configuration errors name the field and do not include secret values.
 
-## Using other providers
+## Supported providers
 
-The service talks to providers through the OpenAI-compatible client. Set `OPENAI_BASE_URL` to use another provider that implements the same HTTP API. The variable names stay `OPENAI_*` for every provider.
+Works with OpenAI, Google Gemini, Anthropic Claude, OpenRouter, DeepSeek, and any OpenAI-compatible API (e.g. Ollama, Groq, Together).
 
-Official OpenAI is the path that has been exercised with a live API in this repository. The other rows below are configuration examples.
+Each provider uses its own API key and an OpenAI-compatible HTTP endpoint. Switch providers by changing only `LLM_PROVIDER` (and keeping that provider's key in `.env`). Set `LLM_MODEL` when you want a model other than the provider default.
 
-| Provider | `OPENAI_BASE_URL` | Example `OPENAI_MODEL` | Notes |
-|---|---|---|---|
-| OpenAI | leave empty | `gpt-6-luna` | Default path. Uses the Responses API unless `OPENAI_API_MODE=chat_completions`. |
-| OpenRouter | `https://openrouter.ai/api/v1` | `openai/gpt-6-luna` | Set `OPENAI_API_KEY` to an OpenRouter key. |
-| Groq | `https://api.groq.com/openai/v1` | `llama-3.1-8b-instant` | Set `OPENAI_API_KEY` to a Groq key. |
-| DeepSeek | `https://api.deepseek.com` | `deepseek-chat` | Set `OPENAI_API_KEY` to a DeepSeek key. |
-| Gemini | `https://generativelanguage.googleapis.com/v1beta/openai/` | `gemini-2.0-flash` | Set `OPENAI_API_KEY` to a Gemini API key. |
-| Ollama | `http://host.docker.internal:11434/v1` | `llama3.2` | From Docker Compose, use `host.docker.internal` so the container can reach Ollama on the host. `OPENAI_API_KEY` may be empty. |
+| `LLM_PROVIDER` | Key variable | Default base URL | Default API mode | Example model |
+|---|---|---|---|---|
+| `openai` | `OPENAI_API_KEY` | `https://api.openai.com/v1` | `responses` | `gpt-6-luna` |
+| `gemini` | `GEMINI_API_KEY` | `https://generativelanguage.googleapis.com/v1beta/openai/` | `chat_completions` | `gemini-2.5-flash-lite` |
+| `anthropic` | `ANTHROPIC_API_KEY` | `https://api.anthropic.com/v1/` | `chat_completions` | `claude-haiku-5-5` |
+| `openrouter` | `OPENROUTER_API_KEY` | `https://openrouter.ai/api/v1` | `chat_completions` | `liquid/lfm-3-1.7b:free` |
+| `deepseek` | `DEEPSEEK_API_KEY` | `https://api.deepseek.com` | `chat_completions` | a model id returned by DeepSeek `GET /models` |
+| `custom` | `OPENAI_API_KEY` | set `OPENAI_BASE_URL` | `chat_completions` when `OPENAI_BASE_URL` is set | `llama3.2` (Ollama) |
 
-When `OPENAI_BASE_URL` is set, the default API mode is `chat_completions`, which is the mode most OpenAI-compatible providers support. Tracing is turned off automatically unless the base URL is official OpenAI.
+If `OPENAI_BASE_URL` or `OPENAI_API_MODE` is set, that value overrides the provider default. `custom` is the path for Ollama, Groq, Together, and other OpenAI-compatible servers:
+
+```text
+LLM_PROVIDER=custom
+OPENAI_BASE_URL=https://api.groq.com/openai/v1
+OPENAI_API_KEY=your-groq-key
+LLM_MODEL=llama-3.1-8b-instant
+```
+
+From Docker Compose, reach Ollama on the host with `OPENAI_BASE_URL=http://host.docker.internal:11434/v1`. `OPENAI_API_KEY` may be empty for those local hosts.
 
 When the stack is started with Docker Compose, `docker-compose.yml` sets container environment variables as follows:
 
 | Variable | Compose behavior |
 |---|---|
 | `DATABASE_URL` | Always overridden to `postgresql+asyncpg://chatuser:chatpass@db:5432/chatdb`. A `localhost` URL in `.env` is ignored inside the Compose app container. |
+| `LLM_PROVIDER` | `${LLM_PROVIDER:-openai}` |
+| `LLM_MODEL` | `${LLM_MODEL:-}` |
 | `OPENAI_API_KEY` | `${OPENAI_API_KEY:-}`. Official OpenAI still needs a real key. Local providers such as Ollama can leave it empty. |
+| `GEMINI_API_KEY` | `${GEMINI_API_KEY:-}` |
+| `ANTHROPIC_API_KEY` | `${ANTHROPIC_API_KEY:-}` |
+| `OPENROUTER_API_KEY` | `${OPENROUTER_API_KEY:-}` |
+| `DEEPSEEK_API_KEY` | `${DEEPSEEK_API_KEY:-}` |
 | `JWT_SECRET` | Required from the host environment or `.env` (`${JWT_SECRET:?...}`). |
 | `OPENAI_MODEL` | `${OPENAI_MODEL:-gpt-6-luna}` |
 | `OPENAI_BASE_URL` | `${OPENAI_BASE_URL:-}` |
@@ -116,9 +137,10 @@ Copy-Item .env.example .env
 
 Edit `.env`:
 
-- Set `OPENAI_API_KEY` to your key. For Ollama on localhost you may leave it empty.
-- Set `OPENAI_MODEL` to the model you want to call.
-- Leave `OPENAI_BASE_URL` empty for official OpenAI, or set it to another provider from the table above.
+- Set `LLM_PROVIDER` to `openai`, `gemini`, `anthropic`, `openrouter`, `deepseek`, or `custom`.
+- Set the matching API key for that provider. For Ollama on localhost you may leave `OPENAI_API_KEY` empty.
+- Optionally set `LLM_MODEL`. When it is empty, `OPENAI_MODEL` is used for `openai` and `custom`.
+- Leave `OPENAI_BASE_URL` empty unless you need to override the provider default, or you are using `custom`.
 - Replace `JWT_SECRET=change-me` with a random string of at least 32 characters, for example:
 
 ```bash
