@@ -4,10 +4,24 @@ import os
 from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any
 
-from agents import Agent, Runner, set_default_openai_client, set_default_openai_key
+from agents import (
+    Agent,
+    OpenAIChatCompletionsModel,
+    Runner,
+    set_default_openai_api,
+    set_default_openai_client,
+    set_default_openai_key,
+    set_tracing_disabled,
+)
 from openai import AsyncOpenAI
 
-from app.config import settings
+from app.config import (
+    OFFICIAL_OPENAI_BASE_URL,
+    is_local_openai_base_url,
+    is_official_openai_base_url,
+    normalize_openai_base_url,
+    settings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -17,16 +31,64 @@ If you don't know something, you say so honestly.
 Keep responses focused and avoid unnecessary verbosity."""
 
 CLIENT_ERROR_MESSAGE = "The assistant could not complete this response."
+LOCAL_DUMMY_API_KEY = "local-dummy-key"
 
 _OUTPUT_TEXT_DELTA = "response.output_text.delta"
 _TERMINAL_ERROR_EVENTS = {"response.failed", "response.incomplete", "error"}
+
 _openai_client: AsyncOpenAI | None = None
 _agent: Agent | None = None
 
 
+def _env_or_setting(name: str, setting_value: str) -> str:
+    env_value = os.getenv(name)
+    if env_value is not None and env_value.strip():
+        return env_value.strip()
+    return (setting_value or "").strip()
+
+
+def resolve_openai_base_url() -> str:
+    """Prefer a non-empty process environment value over .env/settings."""
+    return normalize_openai_base_url(
+        _env_or_setting("OPENAI_BASE_URL", settings.OPENAI_BASE_URL)
+    )
+
+
+def resolve_openai_api_mode() -> str:
+    mode = _env_or_setting("OPENAI_API_MODE", settings.OPENAI_API_MODE)
+    if mode:
+        if mode not in {"responses", "chat_completions"}:
+            raise RuntimeError(
+                'OPENAI_API_MODE must be "responses" or "chat_completions"'
+            )
+        return mode
+    if resolve_openai_base_url():
+        return "chat_completions"
+    return "responses"
+
+
+def resolve_tracing_disabled() -> bool:
+    env_value = os.getenv("OPENAI_TRACING_DISABLED")
+    if env_value is not None and env_value.strip():
+        explicit = env_value.strip().lower() in {"1", "true", "yes", "on"}
+    else:
+        explicit = bool(settings.OPENAI_TRACING_DISABLED)
+    if explicit:
+        return True
+    return not is_official_openai_base_url(resolve_openai_base_url())
+
+
 def resolve_openai_api_key() -> str:
-    """Prefer the process environment over values loaded from .env."""
-    return (os.getenv("OPENAI_API_KEY") or settings.OPENAI_API_KEY or "").strip()
+    """Prefer the process environment over values loaded from .env.
+
+    Local OpenAI-compatible servers such as Ollama can run without a real key.
+    """
+    api_key = (os.getenv("OPENAI_API_KEY") or settings.OPENAI_API_KEY or "").strip()
+    if api_key:
+        return api_key
+    if is_local_openai_base_url(resolve_openai_base_url()):
+        return LOCAL_DUMMY_API_KEY
+    return ""
 
 
 def configure_openai_agents() -> Agent:
@@ -42,12 +104,33 @@ def configure_openai_agents() -> Agent:
             "OPENAI_API_KEY is missing. Set OPENAI_API_KEY in the process environment or in .env."
         )
 
-    set_default_openai_key(api_key)
-    _openai_client = AsyncOpenAI(api_key=api_key)
-    set_default_openai_client(_openai_client)
+    base_url = resolve_openai_base_url()
+    api_mode = resolve_openai_api_mode()
+    tracing_disabled = resolve_tracing_disabled()
+
+    set_tracing_disabled(tracing_disabled)
+    set_default_openai_key(api_key, use_for_tracing=not tracing_disabled)
+
+    # Always pass base_url explicitly. The OpenAI SDK treats OPENAI_BASE_URL=""
+    # as a real value and would otherwise replace the official default with "".
+    _openai_client = AsyncOpenAI(
+        api_key=api_key,
+        base_url=base_url or OFFICIAL_OPENAI_BASE_URL,
+    )
+    set_default_openai_client(_openai_client, use_for_tracing=not tracing_disabled)
+    set_default_openai_api(api_mode)  # type: ignore[arg-type]
+
+    if api_mode == "chat_completions":
+        model: Any = OpenAIChatCompletionsModel(
+            model=settings.OPENAI_MODEL,
+            openai_client=_openai_client,
+        )
+    else:
+        model = settings.OPENAI_MODEL
+
     _agent = Agent(
         name=settings.AGENT_NAME,
-        model=settings.OPENAI_MODEL,
+        model=model,
         instructions=SYSTEM_PROMPT,
     )
     return _agent
@@ -98,6 +181,12 @@ def _event_type(data: Any) -> str | None:
 
 
 def _text_delta(data: Any) -> str | None:
+    """Forward assistant text only.
+
+    openai-agents 0.30.0 converts Chat Completions chunks into Responses-style
+    events, so both API modes emit `response.output_text.delta` for text.
+    Reasoning, refusal, and tool-call deltas use other event types and are ignored.
+    """
     if _event_type(data) != _OUTPUT_TEXT_DELTA:
         return None
     delta = getattr(data, "delta", None)
@@ -128,7 +217,7 @@ async def stream_agent_response(
             data = getattr(event, "data", None)
             event_type = _event_type(data)
             if event_type in _TERMINAL_ERROR_EVENTS:
-                logger.error("Responses API stream failed with event type %s", event_type)
+                logger.error("Provider stream failed with event type %s", event_type)
                 yield "error", {"error": CLIENT_ERROR_MESSAGE}
                 return
 
