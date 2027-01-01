@@ -41,7 +41,7 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str = "postgresql+asyncpg://chatuser:chatpass@localhost:5432/chatdb"
     OPENAI_API_KEY: str = ""
-    OPENAI_MODEL: str = "gpt-4o-mini"
+    OPENAI_MODEL: str = "gpt-6-luna"
     OPENAI_BASE_URL: str = ""
     OPENAI_API_MODE: str = ""
     OPENAI_TRACING_DISABLED: bool = False
